@@ -1,7 +1,6 @@
 //! `search.v1` parsing and query encoding: pure functions, property tested.
 use fossil_mcp::server::backlinks::search::{
-    MAX_LIMIT, MAX_QUERY_BYTES, MAX_SEARCH_RESPONSE_BYTES, SCHEMA_VERSION, parse_search,
-    search_path, valid_query,
+    MAX_LIMIT, MAX_QUERY_BYTES, SCHEMA_VERSION, parse_search, search_path, valid_query,
 };
 use fossil_mcp::server::types::ErrorCode;
 use proptest::prelude::*;
@@ -34,13 +33,14 @@ fn constants_match_the_server_contract() {
     assert_eq!(SCHEMA_VERSION, "search.v1");
     assert_eq!(MAX_QUERY_BYTES, 1000);
     assert_eq!(MAX_LIMIT, 50);
-    assert!(MAX_SEARCH_RESPONSE_BYTES <= 1024 * 1024);
 }
 
 #[test]
 fn parses_the_documented_example() {
-    let d = doc(json!([{"page":"Garden/Compost","chunk_index":2,"section":"Moisture",
-        "score":0.6123,"snippet":"text"}]));
+    let d = doc(
+        json!([{"page":"Garden/Compost","chunk_index":2,"section":"Moisture",
+        "score":0.6123,"snippet":"text"}]),
+    );
     let a = parse_search(&bytes(&d), 10).unwrap();
     assert_eq!(a.repo_id, "maison");
     assert_eq!(a.generation, 17);
@@ -62,9 +62,7 @@ fn section_may_be_null_or_absent() {
     let mut h = hit(0);
     h["section"] = Value::Null;
     assert!(
-        parse_search(&bytes(&doc(json!([h]))), 10)
-            .unwrap()
-            .results[0]
+        parse_search(&bytes(&doc(json!([h]))), 10).unwrap().results[0]
             .section
             .is_none()
     );
@@ -79,6 +77,8 @@ fn unknown_additive_fields_are_ignored() {
     d["future"] = json!(1);
     assert!(parse_search(&bytes(&d), 10).is_ok());
 }
+
+type Mutation = (&'static str, fn(&mut Value));
 
 #[test]
 fn rejects_each_violation() {
@@ -105,9 +105,11 @@ fn rejects_each_violation() {
     v.as_object_mut().unwrap().remove("generation");
     cases.push(("generation", v));
     cases.push(("too many", doc(json!([hit(0), hit(1), hit(2)]))));
-    for (name, mutate) in [
+    let mutations: [Mutation; 9] = [
         ("empty page", |h: &mut Value| h["page"] = json!("")),
-        ("long page", |h: &mut Value| h["page"] = json!("p".repeat(257))),
+        ("long page", |h: &mut Value| {
+            h["page"] = json!("p".repeat(257))
+        }),
         ("score high", |h: &mut Value| h["score"] = json!(1.5)),
         ("score low", |h: &mut Value| h["score"] = json!(-1.5)),
         ("score text", |h: &mut Value| h["score"] = json!("0.5")),
@@ -121,13 +123,17 @@ fn rejects_each_violation() {
         ("no snippet", |h: &mut Value| {
             h.as_object_mut().unwrap().remove("snippet");
         }),
-    ] {
+    ];
+    for (name, mutate) in mutations {
         let mut h = hit(0);
         mutate(&mut h);
         cases.push((name, doc(json!([h]))));
     }
     for (name, v) in cases {
-        assert!(is_bad(parse_search(&bytes(&v), 2)), "{name} must be rejected");
+        assert!(
+            is_bad(parse_search(&bytes(&v), 2)),
+            "{name} must be rejected"
+        );
     }
     for raw in [&b""[..], b"<html>", b"null", b"[]", b"\"s\"", b"{"] {
         assert!(is_bad(parse_search(raw, 10)), "{raw:?}");
@@ -180,10 +186,7 @@ fn decode(s: &str) -> String {
 #[test]
 fn path_encodes_reserved_characters() {
     let p = search_path("a&b=c#d+e é?", 7);
-    assert_eq!(
-        p,
-        "/v1/search?q=a%26b%3Dc%23d%2Be%20%C3%A9%3F&limit=7"
-    );
+    assert_eq!(p, "/v1/search?q=a%26b%3Dc%23d%2Be%20%C3%A9%3F&limit=7");
 }
 
 proptest! {

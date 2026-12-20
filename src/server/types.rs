@@ -74,6 +74,60 @@ pub struct WikiBacklinksResponse {
     pub next_cursor: Option<String>,
 }
 
+/// Arguments for the `search_wiki` tool.
+#[derive(Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SearchWikiArgs {
+    /// Free-text query: 1 to 1000 bytes of UTF-8 (the sidecar's own bound),
+    /// not blank.
+    #[schemars(length(min = 1, max = 1000))]
+    pub query: String,
+    /// Maximum number of pages to return, 1 to 50 (default 10).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 50))]
+    pub limit: Option<u32>,
+}
+
+/// One search result: the best-matching chunk of a page.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+pub struct WikiSearchHit {
+    /// Page name; pass it to `read_wiki_page`.
+    pub page: String,
+    /// Ordinal of the matching chunk within the page.
+    pub chunk_index: u32,
+    /// Heading of the section the chunk belongs to, if any.
+    pub section: Option<String>,
+    /// Cosine similarity between query and chunk, higher is better.
+    pub score: f64,
+    /// Start of the chunk text (the sidecar sends at most 160 characters).
+    pub snippet: String,
+}
+
+/// Response of `search_wiki`.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+pub struct SearchWikiResponse {
+    /// Always `search.v1`.
+    pub schema_version: String,
+    /// Local alias of the bound repository (`--repo-id`).
+    pub repo_id: String,
+    /// Always `current`: anything else is an error.
+    pub status: String,
+    /// When the sidecar last confirmed its index (RFC 3339).
+    pub checked_at: String,
+    /// Semantic index generation.
+    pub generation: u64,
+    /// SHA-256 (hex) identifying the embedding model and runtime that built
+    /// the index: the provenance of the scores.
+    pub embedder_fingerprint: String,
+    /// Characters in the query as the sidecar counted them.
+    pub query_chars: u64,
+    /// Chunks the embedder rejected as too long while indexing; they cannot
+    /// be found.
+    pub chunks_dropped: u64,
+    /// Best chunk per page, in the sidecar's ranking order (best first).
+    pub results: Vec<WikiSearchHit>,
+}
+
 /// A pagination position: `"<generation>:<offset>"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cursor {
@@ -294,6 +348,12 @@ pub enum ErrorCode {
     BacklinksUnreachable,
     /// The credential file is unreadable, unsafe or invalid.
     CredentialUnavailable,
+    /// The sidecar's semantic search is not ready (`updating`,
+    /// `unavailable` or `overloaded`); retry shortly.
+    SearchUnavailable,
+    /// Search is not configured here or the sidecar runs without
+    /// `SEARCH_ENABLED`.
+    SearchDisabled,
 }
 
 impl ErrorCode {
@@ -329,6 +389,10 @@ impl ErrorCode {
             Self::BacklinksAuthFailed => "the backlinks service rejected the credential",
             Self::BacklinksUnreachable => "the backlinks service could not be reached",
             Self::CredentialUnavailable => "the backlinks credential is unavailable",
+            Self::SearchUnavailable => "wiki search is not ready; retry shortly",
+            Self::SearchDisabled => {
+                "wiki search is not configured for this server or not enabled on the service"
+            }
         }
     }
 }

@@ -77,7 +77,11 @@ async fn call(w: &FossilWiki, q: &str, limit: Option<u32>) -> Result<SearchWikiR
 }
 
 fn code(e: ErrorCode) -> String {
-    serde_json::to_value(e).unwrap().as_str().unwrap().to_string()
+    serde_json::to_value(e)
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .to_string()
 }
 
 fn assert_code(r: Result<SearchWikiResponse, String>, want: ErrorCode) -> String {
@@ -230,7 +234,10 @@ async fn bad_sidecar_documents_are_bad_response() {
     let mut too_many = answer(3);
     too_many["generation"] = json!(1);
     let mut no_fp = answer(1);
-    no_fp.as_object_mut().unwrap().remove("embedder_fingerprint");
+    no_fp
+        .as_object_mut()
+        .unwrap()
+        .remove("embedder_fingerprint");
     let mut bad_hit = answer(1);
     bad_hit["results"][0]["score"] = json!("high");
     for doc in [

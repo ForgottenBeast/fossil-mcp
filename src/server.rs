@@ -4,8 +4,9 @@
 //! ([`FossilWiki::bind`]); nothing a client sends can change that binding.
 //! The stable tool catalog is `list_wiki_pages`, `read_wiki_page`,
 //! `write_wiki_page`, `wiki_operation_status` and `wiki_reconcile_operation`.
-//! Writes and reconciliation are disabled unless the operator opts in. A sixth
-//! tool, `wiki_backlinks`, is routed only when the backlinks flags are given.
+//! Writes and reconciliation are disabled unless the operator opts in. Two more tools,
+//! `wiki_backlinks` and `search_wiki`, are routed only when the backlinks flags
+//! are given.
 //!
 //! Every `fossil` child runs under the bounded runner in [`process`]; page
 //! bytes travel over stdin and no temporary content file exists. Failures
@@ -42,7 +43,7 @@ pub mod process;
 pub mod secret;
 pub mod types;
 
-use backlinks::BacklinksService;
+use backlinks::{BacklinksService, search};
 use binding::{RepositoryBinding, StartupError, WikiConfig};
 use operations::{Journal, JournalError, Record, RepoIdentity, StoredRequest, valid_operation_id};
 use outcome::{
@@ -53,8 +54,8 @@ use process::{Limits, ProcError, ProcOutput};
 use types::{
     Backlink, Cursor, DEFAULT_BACKLINKS_LIMIT, ErrorCode, MAX_BACKLINKS_LIMIT, MAX_CONTENT_BYTES,
     MAX_PAGE_NAME_BYTES, OperationStatusArgs, Publication, ReadWikiPageArgs,
-    ReconcileOperationArgs, WikiBacklinksArgs, WikiBacklinksResponse, WriteReceipt,
-    WriteWikiPageArgs,
+    ReconcileOperationArgs, SearchWikiArgs, SearchWikiResponse, WikiBacklinksArgs,
+    WikiBacklinksResponse, WriteReceipt, WriteWikiPageArgs,
 };
 
 /// The highest blob id, read right before our commit starts.
@@ -311,6 +312,7 @@ impl FossilWiki {
         // The tool is only routable (listed and callable) when configured.
         if wiki.inner.backlinks.is_none() {
             wiki.tool_router.remove_route("wiki_backlinks");
+            wiki.tool_router.remove_route("search_wiki");
         }
         match wiki
             .run(
@@ -788,6 +790,53 @@ impl FossilWiki {
                 .collect(),
             total_inbound: total,
             next_cursor,
+        }))
+    }
+
+    /// Semantic search over the wiki through the repository's sidecar
+    /// (`GET /v1/search`, `search.v1`). Read-only; present only when the
+    /// backlinks flag group is configured.
+    #[tool(
+        description = "Semantic search over the wiki: best-matching chunk per page with score and snippet, ranked best first (read the page with read_wiki_page afterwards). Needs the wiki's search service; may answer 'not ready' while it indexes.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        )
+    )]
+    pub async fn search_wiki(
+        &self,
+        args: Parameters<SearchWikiArgs>,
+    ) -> Result<Json<SearchWikiResponse>, String> {
+        let args = args.0;
+        let limit = args.limit.unwrap_or(search::DEFAULT_LIMIT);
+        if !search::valid_query(&args.query) || !(1..=search::MAX_LIMIT).contains(&limit) {
+            return Err(text_error(ErrorCode::InvalidArgument));
+        }
+        let service = self
+            .inner
+            .backlinks
+            .clone()
+            .ok_or_else(|| text_error(ErrorCode::SearchDisabled))?;
+        let query = args.query;
+        let answer = tokio::task::spawn_blocking(move || service.search(&query, limit))
+            .await
+            .map_err(|_| backlinks_text_error(ErrorCode::BadResponse))?
+            .map_err(backlinks_error)?;
+        if answer.repo_id != self.repo_id() {
+            return Err(text_error(ErrorCode::BacklinksRepoMismatch));
+        }
+        Ok(Json(SearchWikiResponse {
+            schema_version: search::SCHEMA_VERSION.to_string(),
+            repo_id: self.repo_id().to_string(),
+            status: "current".to_string(),
+            checked_at: answer.checked_at,
+            generation: answer.generation,
+            embedder_fingerprint: answer.embedder_fingerprint,
+            query_chars: answer.query_chars,
+            chunks_dropped: answer.chunks_dropped,
+            results: answer.results,
         }))
     }
 

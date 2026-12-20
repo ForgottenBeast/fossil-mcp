@@ -104,6 +104,8 @@ struct Call<'a> {
     authorization: Option<HeaderValue>,
     content_type: Option<&'static str>,
     body: Bytes,
+    /// Largest accepted response body for this call.
+    max_body: usize,
 }
 
 /// `Authorization: Bearer <token>` marked sensitive, so no `Debug` output of
@@ -144,6 +146,17 @@ impl HttpClient {
 
     /// `GET url` with `Accept: application/json` and an optional bearer.
     pub fn get(&self, url: &str, bearer: Option<&Secret>) -> Result<HttpResponse, HttpError> {
+        self.get_capped(url, bearer, self.cfg.max_body)
+    }
+
+    /// [`get`](Self::get) with a body cap of `max_body` bytes for this call
+    /// (never above the client's own cap).
+    pub fn get_capped(
+        &self,
+        url: &str,
+        bearer: Option<&Secret>,
+        max_body: usize,
+    ) -> Result<HttpResponse, HttpError> {
         let authorization = bearer.map(bearer_header).transpose()?;
         self.call(Call {
             method: Method::GET,
@@ -151,6 +164,7 @@ impl HttpClient {
             authorization,
             content_type: None,
             body: Bytes::new(),
+            max_body: max_body.min(self.cfg.max_body),
         })
     }
 
@@ -182,6 +196,7 @@ impl HttpClient {
             authorization: None,
             content_type: Some("application/x-www-form-urlencoded"),
             body: Bytes::from_owner(Zeroizing::new(std::mem::take(&mut *body).into_bytes())),
+            max_body: self.cfg.max_body,
         })
     }
 
@@ -221,6 +236,7 @@ impl HttpClient {
     }
 
     async fn exchange(&self, call: Call<'_>) -> Result<HttpResponse, HttpError> {
+        let max_body = call.max_body;
         let uri: Uri = call.url.parse().map_err(|_| HttpError::Protocol)?;
         let https = match uri.scheme_str() {
             Some("https") => true,
@@ -270,8 +286,8 @@ impl HttpClient {
             .await
             .map_err(|_| HttpError::Timeout)??;
         match stream {
-            Stream::Plain(s) => send(TokioIo::new(s), req, self.cfg.max_body).await,
-            Stream::Tls(s) => send(TokioIo::new(s), req, self.cfg.max_body).await,
+            Stream::Plain(s) => send(TokioIo::new(s), req, max_body).await,
+            Stream::Tls(s) => send(TokioIo::new(s), req, max_body).await,
         }
     }
 }

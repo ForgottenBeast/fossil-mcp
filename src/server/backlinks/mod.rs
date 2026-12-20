@@ -1,10 +1,13 @@
-//! Client side of the `wiki_backlinks` tool: a bounded HTTP client, a Zitadel
-//! JWT-profile token cache and the validated origins they talk to.
+//! Client side of the `wiki_backlinks` and `search_wiki` tools: a bounded
+//! HTTP client, a Zitadel JWT-profile token cache and the validated origins
+//! they talk to. Both tools share one [`BacklinksService`], so there is one
+//! token cache per bound repository.
 //!
 //! Nothing here is reachable from a tool argument: the sidecar origin, the
 //! issuer and the key file are fixed at startup by the operator.
 
 pub mod client;
+pub mod search;
 pub mod token;
 
 use crate::server::binding::BacklinksConfig;
@@ -289,18 +292,8 @@ impl BacklinksService {
     /// Fetch the inbound links of `page`. A 401 triggers exactly one forced
     /// token refresh and one retry.
     pub fn fetch(&self, page: &str) -> Result<SidecarPage, Failure> {
-        let url = self
-            .sidecar
-            .join(&format!("/v1/backlinks?name={}", percent_encode(page)));
-        let token = self.tokens.get()?;
-        let mut resp = self.get(&url, &token)?;
-        if resp.status == 401 {
-            let fresh = self.tokens.refresh_rejected(&token)?;
-            resp = self.get(&url, &fresh)?;
-            if resp.status == 401 {
-                return Err(ErrorCode::BacklinksAuthFailed.into());
-            }
-        }
+        let path = format!("/v1/backlinks?name={}", percent_encode(page));
+        let resp = self.authed_get(&path, MAX_RESPONSE_BYTES)?;
         match resp.status {
             200 => parse_page(&resp.body),
             400 => Err(ErrorCode::InvalidArgument.into()),
@@ -308,18 +301,71 @@ impl BacklinksService {
             404 => Err(ErrorCode::PageNotFound.into()),
             503 => Err(Failure {
                 code: ErrorCode::BacklinksUnavailable,
-                index_status: unavailable_status(&resp.body),
+                index_status: unavailable_status(&resp.body, &["updating", "unavailable"]),
             }),
             500..=599 => Err(ErrorCode::BacklinksUnreachable.into()),
             _ => Err(ErrorCode::BadResponse.into()),
         }
     }
 
-    fn get(&self, url: &str, token: &token::Token) -> Result<client::HttpResponse, Failure> {
+    /// Semantic search over the wiki: `GET /v1/search`. `query` and `limit`
+    /// must already be within the sidecar's bounds
+    /// ([`search::valid_query`], `1..=`[`search::MAX_LIMIT`]); they are
+    /// checked again here so no caller can send an out-of-bound request.
+    /// Same token, cache and one-refresh-on-401 rule as [`fetch`](Self::fetch).
+    pub fn search(&self, query: &str, limit: u32) -> Result<search::SearchAnswer, Failure> {
+        if !search::valid_query(query) || !(1..=search::MAX_LIMIT).contains(&limit) {
+            return Err(ErrorCode::InvalidArgument.into());
+        }
+        let resp = self.authed_get(
+            &search::search_path(query, limit),
+            search::MAX_SEARCH_RESPONSE_BYTES,
+        )?;
+        match resp.status {
+            200 => search::parse_search(&resp.body, limit),
+            400 => Err(ErrorCode::InvalidArgument.into()),
+            403 => Err(ErrorCode::BacklinksForbidden.into()),
+            // The routes do not exist unless SEARCH_ENABLED=true.
+            404 => Err(ErrorCode::SearchDisabled.into()),
+            503 => Err(Failure {
+                code: ErrorCode::SearchUnavailable,
+                index_status: unavailable_status(
+                    &resp.body,
+                    &["updating", "unavailable", "overloaded"],
+                ),
+            }),
+            500..=599 => Err(ErrorCode::BacklinksUnreachable.into()),
+            _ => Err(ErrorCode::BadResponse.into()),
+        }
+    }
+
+    /// `GET origin + path_and_query` with the cached token. A 401 triggers
+    /// exactly one forced refresh and one retry; a second 401 is
+    /// [`ErrorCode::BacklinksAuthFailed`]. Any other status is returned.
+    fn authed_get(&self, path: &str, max_body: usize) -> Result<client::HttpResponse, Failure> {
+        let url = self.sidecar.join(path);
+        let token = self.tokens.get()?;
+        let mut resp = self.get(&url, &token, max_body)?;
+        if resp.status == 401 {
+            let fresh = self.tokens.refresh_rejected(&token)?;
+            resp = self.get(&url, &fresh, max_body)?;
+            if resp.status == 401 {
+                return Err(ErrorCode::BacklinksAuthFailed.into());
+            }
+        }
+        Ok(resp)
+    }
+
+    fn get(
+        &self,
+        url: &str,
+        token: &token::Token,
+        max_body: usize,
+    ) -> Result<client::HttpResponse, Failure> {
         let started = Instant::now();
         let resp = self
             .http
-            .get(url, Some(token.secret()))
+            .get_capped(url, Some(token.secret()), max_body)
             .map_err(|e| match e {
                 HttpError::Timeout => ErrorCode::Timeout,
                 HttpError::Unreachable => ErrorCode::BacklinksUnreachable,
@@ -334,13 +380,12 @@ impl BacklinksService {
     }
 }
 
-fn unavailable_status(body: &[u8]) -> Option<&'static str> {
+/// The sidecar's index status of a 503, if it is one of `known`. Anything
+/// else is dropped, never echoed.
+fn unavailable_status(body: &[u8], known: &[&'static str]) -> Option<&'static str> {
     let w: WireUnavailable = serde_json::from_slice(body).ok()?;
-    match w.status.as_deref() {
-        Some("updating") => Some("updating"),
-        Some("unavailable") => Some("unavailable"),
-        _ => None,
-    }
+    let got = w.status?;
+    known.iter().copied().find(|k| *k == got)
 }
 
 fn parse_page(body: &[u8]) -> Result<SidecarPage, Failure> {
