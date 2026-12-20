@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-This is an MCP (Model Context Protocol) server that provides programmatic access to Fossil SCM wiki pages. It exposes five tools: list, read and write wiki pages, plus operation status and reconcile for write receipts. A sixth, read-only `wiki_backlinks`, exists only when the backlinks flag group is supplied.
+This is an MCP (Model Context Protocol) server that provides programmatic access to Fossil SCM wiki pages. It exposes five tools: list, read and write wiki pages, plus operation status and reconcile for write receipts. Two more read-only tools, `wiki_backlinks` and `search_wiki`, exist only when the backlinks flag group is supplied.
 
 ## Build and Development Commands
 
@@ -63,7 +63,7 @@ The server requires a path to a Fossil repository file:
   spawn, atomic replace). Same key + same request replays the receipt; unknown survives restart;
   `wiki_reconcile_operation(retry_publication=true)` re-runs only sync, never commit.
 - **Not implemented**: lost-update protection / remote authority (separate gate). The receipt's
-  `previous_revision`/`revision` are where it plugs in. Semantic search was removed.
+  `previous_revision`/`revision` are where it plugs in. Semantic search returned as `search_wiki` over the sidecar (see below), not as local code.
 
 ### Tools (stable catalog of five)
 `list_wiki_pages`, `read_wiki_page` (returns `revision`), `write_wiki_page`,
@@ -191,6 +191,20 @@ generation is `cursor_stale` (restart from the first page). Errors are fixed cod
 retry shortly), `backlinks_auth_failed` and `backlinks_forbidden` (operator: key, allowlist,
 audience), `backlinks_unreachable`, `timeout`, `bad_response`, `backlinks_repo_mismatch` (the URL
 points at another wiki's sidecar), `credential_unavailable` (key file unreadable or unsafe).
+
+### search_wiki
+Only listed with the backlinks flag group (same client, token cache and deadline as `wiki_backlinks`;
+code in `src/server/backlinks/search.rs`). Read-only, idempotent, open-world. Sidecar side: `GET /v1/search`,
+only with `SEARCH_ENABLED=true`.
+
+**Parameters** (unknown fields are rejected): `query` (string, required, 1-1000 bytes, not blank:
+the sidecar's `@max_query_bytes`), `limit` (integer, optional, 1-50, default 10).
+
+**Response**: `{schema_version: "search.v1", repo_id, status: "current", checked_at, generation,
+embedder_fingerprint, query_chars, chunks_dropped, results: [{page, chunk_index, section, score,
+snippet}]}` best first, at most one entry per page. Parsed strictly; body capped at 512 KiB. New error
+codes `search_unavailable` (503, message carries `updating`/`unavailable`/`overloaded`) and
+`search_disabled` (404, or no flag group); the rest are the backlinks codes. Details: `book/src/api/search-wiki.md`.
 
 **Annotations**: reads and status are `readOnlyHint`; write and reconcile are not read-only,
 destructive (the visible page content is replaced, although Fossil history is append-only),

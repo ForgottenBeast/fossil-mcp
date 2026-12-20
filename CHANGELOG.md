@@ -9,7 +9,7 @@ All notable changes to this project are documented here. The project follows
 ### Breaking
 - `--repo-id` and `-R` are mandatory; the repository is fixed at startup. The
   `FOSSIL_REPO` environment fallback and the `configure_repository` tool are removed.
-- `authenticate_wiki` and `search_wiki` are removed, with all model-facing
+- `authenticate_wiki` and the original `search_wiki` are removed (a different `search_wiki` is added below), with all model-facing
   password / api_key / session_token fields and the HTTP client (`reqwest`).
 - `write_wiki_page` now takes `{operation_id, page_name, content, mimetype?, publication?}`
   and returns a typed receipt. `skip_sync`, `force_write`, `success` and `sync_status`
@@ -53,6 +53,18 @@ All notable changes to this project are documented here. The project follows
   `expires_in` is malformed. The test RSA key under
   `tests/fixtures` is a labelled throwaway.
   Library: `WikiConfig::backlinks: Option<BacklinksConfig>`.
+- `search_wiki`: read-only semantic search, a ranked list of pages with `score`, `snippet`,
+  `section` and the index provenance (`generation`, `embedder_fingerprint`), answered by the
+  sidecar's `GET /v1/search` (`search.v1`; the sidecar needs `SEARCH_ENABLED=true`). Parameters:
+  `query` (1-1000 bytes, the sidecar's bound) and `limit` (1-50, default 10). It exists only with
+  the `wiki_backlinks` flag group and shares its client: one token cache, one refresh and retry on
+  a 401, same TLS, origin and deadline rules; no new flag or dependency. The query is
+  percent-encoded and appears in no log or error. The answer is parsed strictly (`schema_version`
+  `search.v1` only, `status` `current`, typed and bounded fields, at most `limit` results) and
+  the body is capped at 512 KiB (the backlinks cap stays 8 MiB; the HTTP client takes a cap per
+  call). New error codes: `search_unavailable` (503; the message carries `updating`,
+  `unavailable` or `overloaded`) and `search_disabled` (sidecar 404, or the tool called without
+  the flag group). Book page `api/search-wiki.md`.
 - `wiki_operation_status`, `wiki_reconcile_operation`, private receipt journal.
 - Bounded subprocess runner; tests with throwaway repositories, fake-fossil fault
   injection, property tests, black-box stdio tests; `doCheck = true` and `checks.slice1`.
@@ -99,4 +111,5 @@ All notable changes to this project are documented here. The project follows
 
 ### Known gaps
 - No lost-update protection (revision is observed, not enforced); remote authority is a
-  separate gate. Semantic search is unavailable until its own gate.
+  separate gate. Search results are only as fresh as the sidecar's semantic index: right after a
+  page changes `search_wiki` answers `search_unavailable` until it is rebuilt.
