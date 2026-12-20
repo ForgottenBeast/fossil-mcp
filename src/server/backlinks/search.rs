@@ -7,6 +7,12 @@
 //! The request is refused here when the sidecar would refuse it, so a
 //! rejected query never leaves the process.
 //!
+//! `section` and `snippet` have no per-field size cap on purpose: the sidecar
+//! cuts a snippet to 160 graphemes (`@snippet_chars`, search.ex line 40, applied
+//! by `String.slice` at line 205), which is unbounded in bytes, and sends a
+//! heading whole and uncapped (`section: r.heading || ""`, line 183). Memory
+//! is bounded by [`MAX_SEARCH_RESPONSE_BYTES`] alone.
+//!
 //! Parsing is strict about everything this client reads (version, status,
 //! types, sizes, ranges, result count) and ignores fields it does not know,
 //! so an additive change inside `search.v1` does not break callers.
@@ -26,10 +32,6 @@ pub const DEFAULT_LIMIT: u32 = 10;
 /// Largest accepted search response. 50 results of at most ~1.4 KiB of
 /// fields each are far below it; anything bigger is not a `search.v1` answer.
 pub const MAX_SEARCH_RESPONSE_BYTES: usize = 512 * 1024;
-/// Longest accepted section heading in bytes.
-const MAX_SECTION_BYTES: usize = 512;
-/// Longest accepted snippet in bytes (160 characters of up to 4 bytes).
-const MAX_SNIPPET_BYTES: usize = 640;
 /// Scores are cosine similarities of normalised vectors; the slack absorbs
 /// float rounding on the sidecar.
 const SCORE_SLACK: f64 = 1e-3;
@@ -135,10 +137,6 @@ pub fn parse_search(body: &[u8], limit: u32) -> Result<SearchAnswer, Failure> {
 fn valid_hit(h: &WireHit) -> bool {
     !h.page.is_empty()
         && h.page.len() <= MAX_PAGE_NAME_BYTES
-        && h.section
-            .as_ref()
-            .is_none_or(|s| s.len() <= MAX_SECTION_BYTES)
-        && h.snippet.len() <= MAX_SNIPPET_BYTES
         && h.score.is_finite()
         && h.score.abs() <= 1.0 + SCORE_SLACK
 }

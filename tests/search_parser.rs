@@ -105,7 +105,7 @@ fn rejects_each_violation() {
     v.as_object_mut().unwrap().remove("generation");
     cases.push(("generation", v));
     cases.push(("too many", doc(json!([hit(0), hit(1), hit(2)]))));
-    let mutations: [Mutation; 9] = [
+    let mutations: [Mutation; 7] = [
         ("empty page", |h: &mut Value| h["page"] = json!("")),
         ("long page", |h: &mut Value| {
             h["page"] = json!("p".repeat(257))
@@ -114,12 +114,6 @@ fn rejects_each_violation() {
         ("score low", |h: &mut Value| h["score"] = json!(-1.5)),
         ("score text", |h: &mut Value| h["score"] = json!("0.5")),
         ("chunk neg", |h: &mut Value| h["chunk_index"] = json!(-1)),
-        ("long snippet", |h: &mut Value| {
-            h["snippet"] = json!("s".repeat(641))
-        }),
-        ("long section", |h: &mut Value| {
-            h["section"] = json!("s".repeat(513))
-        }),
         ("no snippet", |h: &mut Value| {
             h.as_object_mut().unwrap().remove("snippet");
         }),

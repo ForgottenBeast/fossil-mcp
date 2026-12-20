@@ -43,7 +43,7 @@ and never appears in an error.
 
 - `results` is the sidecar's order (best first), at most one entry per page, at most `limit`.
 - `score` is a cosine similarity (higher is better; at most 1.001 in absolute value, to absorb rounding). `snippet` is at most 160
-  characters; `section` may be `null`.
+  characters (graphemes; any byte length); `section` is empty or `null` when the chunk has no heading.
 - Provenance: the index is semantic (embeddings); `embedder_fingerprint` is the SHA-256 of the
   embedder runtime and index parameters, `generation` the index generation. Two answers with
   the same fingerprint are comparable. `chunks_dropped` counts chunks the embedder rejected as
@@ -55,8 +55,9 @@ and never appears in an error.
 
 The answer is accepted only if it is a `search.v1` document with `status` `current`, a valid
 RFC 3339 `checked_at`, a 64-hex `embedder_fingerprint`, `query_chars` at most 1000, at most
-`limit` results, each with a page name of 1-256 bytes, a finite `score` with |score| at most 1.001, a snippet of
-at most 640 bytes and a section of at most 512 bytes. Anything else, any other
+`limit` results, each with a page name of 1-256 bytes, a finite `score` with |score| at most 1.001 and
+no per-field cap on `snippet` or `section`: the sidecar cuts snippets to 160 graphemes (unbounded in
+bytes) and sends headings whole, so only the 512 KiB body cap bounds them. Anything else, any other
 `schema_version` (including a future `search.v2`), malformed JSON, or a body over 512 KiB is
 `bad_response`. Fields the client does not know are ignored, so an additive change inside
 `search.v1` does not break it.
