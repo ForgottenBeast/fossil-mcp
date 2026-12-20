@@ -65,7 +65,8 @@ First release since `0.1.0`: the bind-at-startup contract (breaking, hence MINOR
   the `wiki_backlinks` flag group and shares its client: one token cache, one refresh and retry on
   a 401, same TLS, origin and deadline rules; no new flag or dependency. The query is
   percent-encoded and appears in no log or error. The answer is parsed strictly (`schema_version`
-  `search.v1` only, `status` `current`, typed and bounded fields, at most `limit` results) and
+  `search.v1` only, `status` `current`, typed fields, at most `limit` results; no per-field size cap
+  on `snippet` or `section`, which the sidecar leaves unbounded in bytes) and
   the body is capped at 512 KiB (the backlinks cap stays 8 MiB; the HTTP client takes a cap per
   call). New error codes: `search_unavailable` (503; the message carries `updating`,
   `unavailable` or `overloaded`) and `search_disabled` (sidecar 404, or the tool called without
