@@ -193,6 +193,8 @@ async fn tool_is_absent_without_the_flag_group() {
     assert_eq!(names(&c.tools().await), EXPECTED_WITHOUT);
     let r = c.call("wiki_backlinks", json!({"page":"Home"})).await;
     assert!(r.get("error").is_some(), "must not dispatch: {r}");
+    let r = c.call("search_wiki", json!({"query":"compost"})).await;
+    assert!(r.get("error").is_some(), "must not dispatch: {r}");
 }
 
 #[tokio::test]
@@ -249,8 +251,29 @@ async fn catalog_with_the_group_adds_exactly_one_read_only_tool() {
     let tools = c.tools().await;
     let mut want: Vec<&str> = EXPECTED_WITHOUT.to_vec();
     want.push("wiki_backlinks");
+    want.push("search_wiki");
     want.sort();
     assert_eq!(names(&tools), want);
+
+    let s = tools.iter().find(|t| t["name"] == "search_wiki").unwrap();
+    assert_eq!(s["annotations"]["readOnlyHint"], json!(true));
+    assert_eq!(s["annotations"]["destructiveHint"], json!(false));
+    assert_eq!(s["annotations"]["idempotentHint"], json!(true));
+    assert_eq!(s["annotations"]["openWorldHint"], json!(true));
+    assert_eq!(s["inputSchema"]["additionalProperties"], json!(false));
+    assert_eq!(s["inputSchema"]["required"], json!(["query"]));
+    let mut props: Vec<&str> = s["inputSchema"]["properties"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    props.sort();
+    assert_eq!(props, ["limit", "query"]);
+    let s_schema = serde_json::to_string(s).unwrap();
+    for banned in ["token", "password", "api_key", "key_file", "issuer"] {
+        assert!(!s_schema.contains(banned), "schema leaks {banned}");
+    }
 
     let t = tools
         .iter()
