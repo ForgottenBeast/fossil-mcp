@@ -258,3 +258,56 @@ proptest! {
         prop_assert_eq!(r.is_err(), results.len() > limit as usize);
     }
 }
+
+// The sidecar bounds snippets in GRAPHEMES, not bytes, and does not bound
+// headings at all (custom_fossil origin/master, fossil_tools/lib/fossil_tools/
+// search.ex: `@snippet_chars 160` line 40, `String.slice(0, @snippet_chars)`
+// line 205, `section: r.heading || ""` line 183). A legitimate answer can
+// therefore be far over any per-field byte cap; only the body cap bounds it.
+
+#[test]
+fn a_160_grapheme_snippet_of_4_byte_characters_with_combining_marks_is_accepted() {
+    // "😀" (4 bytes) + U+0301 (2 bytes) is one grapheme of 6 bytes: 960 bytes.
+    let snippet = "😀\u{301}".repeat(160);
+    assert!(snippet.len() > 640);
+    let d = doc(json!([{"page":"P","chunk_index":0,"section":"","score":0.5,"snippet":snippet}]));
+    let a = parse_search(&bytes(&d), 10).unwrap();
+    assert_eq!(a.results[0].snippet, snippet);
+}
+
+#[test]
+fn a_zwj_family_snippet_of_160_graphemes_is_accepted() {
+    // One family emoji is 25 bytes and one grapheme: 4000 bytes in all.
+    let snippet = "👨\u{200d}👩\u{200d}👧\u{200d}👦".repeat(160);
+    assert!(snippet.len() > 3000);
+    let d = doc(json!([{"page":"P","chunk_index":0,"section":null,"score":0.5,"snippet":snippet}]));
+    assert!(parse_search(&bytes(&d), 10).is_ok());
+}
+
+#[test]
+fn a_long_heading_is_accepted_and_an_empty_section_too() {
+    // The sidecar sends "" when a chunk has no heading, and keeps headings whole.
+    let heading = format!("# {}", "Überschrift ".repeat(300));
+    assert!(heading.len() > 2000);
+    let d = doc(json!([
+        {"page":"A","chunk_index":0,"section":heading,"score":0.5,"snippet":"s"},
+        {"page":"B","chunk_index":1,"section":"","score":0.4,"snippet":""}
+    ]));
+    let a = parse_search(&bytes(&d), 10).unwrap();
+    assert_eq!(a.results[0].section.as_deref(), Some(heading.as_str()));
+    assert_eq!(a.results[1].section.as_deref(), Some(""));
+}
+
+proptest! {
+    #[test]
+    fn server_shaped_text_of_any_byte_length_is_accepted(
+        snippet in "(\\PC\\p{Mn}{0,8}){0,160}",
+        section in "\\PC{0,3000}",
+    ) {
+        let d = doc(json!([{"page":"P","chunk_index":0,"section":section,
+                            "score":0.0,"snippet":snippet}]));
+        let a = parse_search(&bytes(&d), 10).unwrap();
+        prop_assert_eq!(&a.results[0].snippet, &snippet);
+        prop_assert_eq!(a.results[0].section.as_deref(), Some(section.as_str()));
+    }
+}

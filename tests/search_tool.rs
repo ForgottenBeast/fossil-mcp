@@ -317,3 +317,19 @@ async fn without_the_flag_group_the_call_is_refused_locally() {
     let w = bound(&fossil, |_| {}).await;
     assert_code(call(&w, "q", None).await, ErrorCode::SearchDisabled);
 }
+
+#[tokio::test]
+async fn server_shaped_long_snippet_and_heading_pass_through_the_tool() {
+    // 160 graphemes of an emoji plus a combining mark (960 bytes) and a
+    // 2400-byte heading: legitimate sidecar output (search.ex lines 40, 183, 205).
+    let snippet = "😀\u{301}".repeat(160);
+    let heading = "Überschrift ".repeat(200);
+    let mut body = answer(1);
+    body["results"][0]["snippet"] = json!(snippet);
+    body["results"][0]["section"] = json!(heading);
+    let e = env(move |_, _| Reply::json(200, body.clone()));
+    let w = wiki(&e, 5000).await;
+    let r = call(&w, "q", None).await.unwrap();
+    assert_eq!(r.results[0].snippet, snippet);
+    assert_eq!(r.results[0].section.as_deref(), Some(heading.as_str()));
+}
