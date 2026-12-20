@@ -26,6 +26,8 @@
             targets.${target}.stable.rust-std
           ];
         pkgs = nixpkgs.legacyPackages.${system};
+        # Single source of truth: the manifest.
+        version = (builtins.fromTOML (builtins.readFile ./Cargo.toml)).package.version;
         platform = pkgs.makeRustPlatform {
           cargo = toolchain;
           rustc = toolchain;
@@ -48,7 +50,7 @@
                 wrapProgram $out/bin/fossil-mcp --prefix PATH : ${pkgs.fossil}/bin
               '';
               buildInputs = with pkgs; [ stdenv.cc.cc.lib openssl ];
-              version = "0.1.0";
+              inherit version;
 
               src = ./.;
 
@@ -72,7 +74,7 @@
           # Combined documentation: rustdoc + mdBook
           docs = platform.buildRustPackage {
             pname = "fossil-mcp-docs";
-            version = "0.1.0";
+            inherit version;
             src = ./.;
 
             cargoLock.lockFile = ./Cargo.lock;

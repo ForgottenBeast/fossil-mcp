@@ -1,10 +1,15 @@
 # Changelog
 
 All notable changes to this project are documented here. The project follows
-[Semantic Versioning](https://semver.org/); the contract below is proposed for
-`0.2.0` and is not yet released.
+[Semantic Versioning](https://semver.org/). While `0.y.z`, a breaking change bumps MINOR and
+everything else PATCH.
 
 ## [Unreleased]
+
+## [0.2.0] - 2026-12-20
+
+First release since `0.1.0`: the bind-at-startup contract (breaking, hence MINOR), receipts,
+`wiki_backlinks` and `search_wiki`.
 
 ### Breaking
 - `--repo-id` and `-R` are mandatory; the repository is fixed at startup. The
